@@ -92,7 +92,7 @@ function setupInterception() {
   });
 }
 
-async function createWindow() {
+function createWindow() {
   const win = new BrowserWindow({
     width: 1200,
     height: 800,
@@ -101,16 +101,6 @@ async function createWindow() {
       contextIsolation: true,
     },
   });
-
-  // 注入 Cookie（可选，如果需要登录态）
-  const cookies = [
-    { url: 'http://127.0.0.1:32719', name: 'smidV2', value: '2026012118413326fe932f8edf57c6dfe782b8027dd90500f7e9ea131500810', expirationDate: 1803552093 },
-    { url: 'http://127.0.0.1:32719', name: 'HWWAFSESTIME', value: '1786197595302' },
-    { url: 'http://127.0.0.1:32719', name: 'HWWAFSESID', value: '863a61d2cdd63e0e6f59' },
-    { url: 'http://127.0.0.1:32719', name: '.thumbcache_6b2e5483f9d858d7c661c5e276b6a6ae', value: 'nQf0WulFQP2raMgRh92CBQwj96FGmFMUsGXaxXC8SG3P2I2R5LSu0cGV8ZYXqPW9TAlmx6AhENi4D+hy9Bo7hg%3D%3D', expirationDate: 1820747688 },
-    { url: 'http://127.0.0.1:32719', name: 'ds_session_id', value: '49045c473f0144d09b4d54b02a252a6c', sameSite: 'strict', secure: false },
-  ];
-  for (const c of cookies) await session.defaultSession.cookies.set(c);
 
   win.loadURL(`http://127.0.0.1:${PORT}/chat.deepseek.com/index.html`);
 }
