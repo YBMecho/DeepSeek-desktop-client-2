@@ -1,3 +1,40 @@
 # 忽略 node_modules 目录
 /node_modules
 .trae/
+
+# Python 虚拟环境
+.venv/
+venv/
+env/
+
+# Python 缓存和编译文件
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# Python 分发和打包
+dist/
+build/
+*.egg-info/
+*.egg
+
+# pip 日志和配置
+pip-log.txt
+pip-delete-this-directory.txt
+
+# 环境变量和敏感信息
+.env
+.env.local
+*.pem
+*.key
+
+# IDE 配置
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# 系统文件
+.DS_Store
+Thumbs.db
