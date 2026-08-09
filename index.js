@@ -1,8 +1,7 @@
-const { app, BrowserWindow, session, webContents } = require('electron');
+const { app, BrowserWindow, session } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const http = require('http');
-const https = require('https');
 
 const PORT = 32719;
 const ROOT_DIR = __dirname;
@@ -34,7 +33,7 @@ function getMimeType(filePath) {
 
 // 本地服务器：URL 第一段路径当作域名，其余是该域名下的路径
 // 例如 /fe-static.deepseek.com/chat/static/main.js -> 本地文件 fe-static.deepseek.com/chat/static/main.js
-// 本地没有该文件时，反向代理去真实的 https://<域名>/<路径> 抓取并原样返回
+// 只服务本地已存在的文件，其余请求根本不会被改写到这里
 function startServer() {
   return new Promise((resolve) => {
     const server = http.createServer((req, res) => {
@@ -53,82 +52,73 @@ function startServer() {
         return h;
       };
 
-      // SPA 路由处理：chat.deepseek.com 的无扩展名路径（如 /sign_in）返回 index.html
-      const isSpaRoute = hostname === 'chat.deepseek.com' && !path.extname(parsed.pathname);
-      const fileToServe = isSpaRoute 
-        ? path.join(ROOT_DIR, 'chat.deepseek.com', 'index.html')
-        : localFile;
-
-      if (fileToServe && fs.existsSync(fileToServe) && fs.statSync(fileToServe).isFile()) {
-        res.writeHead(200, ensureCors({ 'Content-Type': getMimeType(fileToServe) }));
-        if (path.extname(fileToServe) === '.html') {
-          // 本地/代理内容的哈希与原始 integrity 属性不匹配，会被浏览器拦截，直接去掉该校验
-          res.end(fs.readFileSync(fileToServe, 'utf8').replace(/\s+integrity="[^"]*"/g, ''));
-        } else {
-          fs.createReadStream(fileToServe).pipe(res);
-        }
+      if (localFile && fs.existsSync(localFile) && fs.statSync(localFile).isFile()) {
+        // no-cache：本地文件随时会改，避免 Chromium 启发式缓存导致改动不生效
+        res.writeHead(200, ensureCors({ 'Content-Type': getMimeType(localFile), 'Cache-Control': 'no-cache' }));
+        fs.createReadStream(localFile).pipe(res);
         return;
       }
 
-      // 确定代理目标域名：已知域名 -> 对应域名；否则 -> chat.deepseek.com（处理相对 API 路径）
-      const proxyHost = LOCAL_DOMAINS.includes(hostname) ? hostname : 'chat.deepseek.com';
-      const proxyPath = LOCAL_DOMAINS.includes(hostname)
-        ? `/${restPath.join('/')}${parsed.search}`
-        : `${parsed.pathname}${parsed.search}`;
-      const realUrl = `https://${proxyHost}${proxyPath}`;
-
-      const proxyReq = https.request(realUrl, { method: req.method, headers: { ...req.headers, host: proxyHost } }, (proxyRes) => {
-        res.writeHead(proxyRes.statusCode, ensureCors(proxyRes.headers));
-        
-        // 如果是 HTML，去掉 integrity 属性
-        if (proxyRes.headers['content-type']?.includes('text/html')) {
-          let body = '';
-          proxyRes.setEncoding('utf8');
-          proxyRes.on('data', chunk => body += chunk);
-          proxyRes.on('end', () => {
-            res.end(body.replace(/\s+integrity="[^"]*"/g, ''));
-          });
-        } else {
-          proxyRes.pipe(res);
-        }
-      });
-      proxyReq.on('error', () => { res.writeHead(502); res.end('Proxy fetch failed'); });
-      req.pipe(proxyReq);
+      res.writeHead(404);
+      res.end('Not found');
     });
 
     server.listen(PORT, '127.0.0.1', resolve);
   });
 }
 
-// /sign_in 必须保持真实 origin：微信按 redirect_uri 的域名校验，
-// 一旦被改写成 127.0.0.1 就会返回错误页，二维码出不来
-const SIGN_IN_PATH = '/sign_in';
-
-function pathOf(url) {
-  try {
-    return new URL(url).pathname;
-  } catch {
-    return null;
-  }
+// 线上 HTML 给 main.*.js 和 default-vendors.*.js 写了 SRI（integrity）校验，
+// 本地改过的文件哈希对不上会被浏览器拦截。HTML 本身必须走真实网络（保持源站和登录 Cookie），
+// 所以用 CDP Fetch 拦截文档响应，剥掉 integrity 属性后再交给页面，本地 JS 即可生效。
+function stripSRI(win) {
+  const dbg = win.webContents.debugger;
+  try { dbg.attach('1.3'); } catch {}
+  dbg.sendCommand('Fetch.enable', {
+    patterns: [{ urlPattern: '*://chat.deepseek.com/*', resourceType: 'Document', requestStage: 'Response' }],
+  });
+  dbg.on('message', async (event, method, params) => {
+    if (method !== 'Fetch.requestPaused') return;
+    const { requestId } = params;
+    try {
+      const { body, base64Encoded } = await dbg.sendCommand('Fetch.getResponseBody', { requestId });
+      const html = base64Encoded ? Buffer.from(body, 'base64').toString('utf8') : body;
+      const stripped = html.replace(/\sintegrity="[^"]*"/g, '');
+      if (stripped === html) {
+        dbg.sendCommand('Fetch.continueRequest', { requestId });
+        return;
+      }
+      console.log('[sri] stripped integrity:', params.request.url);
+      const headers = (params.responseHeaders || []).filter(
+        (h) => !/^(content-length|content-encoding)$/i.test(h.name)
+      );
+      const buf = Buffer.from(stripped, 'utf8');
+      headers.push({ name: 'Content-Length', value: String(buf.length) });
+      dbg.sendCommand('Fetch.fulfillRequest', {
+        requestId,
+        responseCode: params.responseStatusCode || 200,
+        responseHeaders: headers,
+        body: buf.toString('base64'),
+      });
+    } catch {
+      // 拿不到响应体（如重定向）就放行，页面照常用线上版本
+      try { dbg.sendCommand('Fetch.continueRequest', { requestId }); } catch {}
+    }
+  });
 }
 
-// 请求本身是 /sign_in 文档，或由 /sign_in 页面发出的子资源
-function isSignInContext(details) {
-  if (pathOf(details.url) === SIGN_IN_PATH) return true;
-  const wc = details.webContentsId && webContents.fromId(details.webContentsId);
-  return !!wc && pathOf(wc.getURL()) === SIGN_IN_PATH;
-}
-
-// 拦截页面对已知域名的绝对 URL 请求，改写到本地服务器
+// 只把本地已缓存的静态文件改写到本地服务器。
+// API 等动态请求必须保持原域名，否则会变成跨域请求、丢掉登录 Cookie。
 function setupInterception() {
   const filter = { urls: LOCAL_DOMAINS.map((d) => `*://${d}/*`) };
   session.defaultSession.webRequest.onBeforeRequest(filter, (details, callback) => {
-    if (isSignInContext(details)) {
-      callback({});
-      return;
-    }
     const u = new URL(details.url);
-    callback({ redirectURL: `http://127.0.0.1:${PORT}/${u.hostname}${u.pathname}${u.search}` });
+    const file = path.join(ROOT_DIR, u.hostname, ...u.pathname.split('/').filter(Boolean));
+    if (fs.existsSync(file) && fs.statSync(file).isFile()) {
+      console.log('[local]', details.url, '->', file);
+      callback({ redirectURL: `http://127.0.0.1:${PORT}/${u.hostname}${u.pathname}${u.search}` });
+    } else {
+      callback({});
+    }
   });
 }
 
@@ -143,10 +133,13 @@ function createWindow() {
   });
 
   // 直接访问真实的 chat.deepseek.com，通过拦截机制自动将静态资源重定向到本地
+  stripSRI(win);
   win.loadURL(`https://chat.deepseek.com/sign_in`);
 }
 
 app.whenReady().then(async () => {
+  // 清掉旧缓存，避免磁盘缓存里的旧 HTML/JS 绕过拦截
+  await session.defaultSession.clearCache();
   await startServer();
   setupInterception();
   createWindow();

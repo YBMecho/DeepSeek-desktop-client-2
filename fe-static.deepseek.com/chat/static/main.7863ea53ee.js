@@ -4233,7 +4233,7 @@
                 chatInputPlaceholderChat: "给 DeepSeek 发送消息 ",
                 chatInputStopButtonTooltip: "停止生成",
                 codeDownload: "下载",
-                collapseSiderbarButton: "收起边栏",
+                collapseSiderbarButton: "收起的边栏",
                 completionNetworkErrorToast: "消息未能发送，请检查网络",
                 completionPromptTooLongToast: "你输入的信息过长，请调整后重试",
                 completionServerBusyToast: "服务器繁忙，请稍后再试",
