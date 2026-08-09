@@ -4210,7 +4210,7 @@
                 ageGateTitle: "请选择你的出生年月",
                 ageGateYear: "年",
                 ageGetInvalidDate: "无效日期",
-                agentSelectionCreateSessionTooltip: "开启新对话",
+                agentSelectionCreateSessionTooltip: "开启新的对话",
                 allowTrainingDescription: "允许我们将你的对话内容用于优化 DeepSeek 的使用体验。我们保障你的数据隐私安全。",
                 allowTrainingSwitchLabel: "数据用于优化体验",
                 allowTrainingSwitchNetworkError: "操作失败，请稍后重试",

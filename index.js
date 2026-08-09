@@ -1,4 +1,4 @@
-const { app, BrowserWindow, session } = require('electron');
+const { app, BrowserWindow, session, webContents } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const http = require('http');
@@ -53,13 +53,19 @@ function startServer() {
         return h;
       };
 
-      if (localFile && fs.existsSync(localFile) && fs.statSync(localFile).isFile()) {
-        res.writeHead(200, ensureCors({ 'Content-Type': getMimeType(localFile) }));
-        if (path.extname(localFile) === '.html') {
+      // SPA 路由处理：chat.deepseek.com 的无扩展名路径（如 /sign_in）返回 index.html
+      const isSpaRoute = hostname === 'chat.deepseek.com' && !path.extname(parsed.pathname);
+      const fileToServe = isSpaRoute 
+        ? path.join(ROOT_DIR, 'chat.deepseek.com', 'index.html')
+        : localFile;
+
+      if (fileToServe && fs.existsSync(fileToServe) && fs.statSync(fileToServe).isFile()) {
+        res.writeHead(200, ensureCors({ 'Content-Type': getMimeType(fileToServe) }));
+        if (path.extname(fileToServe) === '.html') {
           // 本地/代理内容的哈希与原始 integrity 属性不匹配，会被浏览器拦截，直接去掉该校验
-          res.end(fs.readFileSync(localFile, 'utf8').replace(/\s+integrity="[^"]*"/g, ''));
+          res.end(fs.readFileSync(fileToServe, 'utf8').replace(/\s+integrity="[^"]*"/g, ''));
         } else {
-          fs.createReadStream(localFile).pipe(res);
+          fs.createReadStream(fileToServe).pipe(res);
         }
         return;
       }
@@ -73,7 +79,18 @@ function startServer() {
 
       const proxyReq = https.request(realUrl, { method: req.method, headers: { ...req.headers, host: proxyHost } }, (proxyRes) => {
         res.writeHead(proxyRes.statusCode, ensureCors(proxyRes.headers));
-        proxyRes.pipe(res);
+        
+        // 如果是 HTML，去掉 integrity 属性
+        if (proxyRes.headers['content-type']?.includes('text/html')) {
+          let body = '';
+          proxyRes.setEncoding('utf8');
+          proxyRes.on('data', chunk => body += chunk);
+          proxyRes.on('end', () => {
+            res.end(body.replace(/\s+integrity="[^"]*"/g, ''));
+          });
+        } else {
+          proxyRes.pipe(res);
+        }
       });
       proxyReq.on('error', () => { res.writeHead(502); res.end('Proxy fetch failed'); });
       req.pipe(proxyReq);
@@ -83,10 +100,33 @@ function startServer() {
   });
 }
 
+// /sign_in 必须保持真实 origin：微信按 redirect_uri 的域名校验，
+// 一旦被改写成 127.0.0.1 就会返回错误页，二维码出不来
+const SIGN_IN_PATH = '/sign_in';
+
+function pathOf(url) {
+  try {
+    return new URL(url).pathname;
+  } catch {
+    return null;
+  }
+}
+
+// 请求本身是 /sign_in 文档，或由 /sign_in 页面发出的子资源
+function isSignInContext(details) {
+  if (pathOf(details.url) === SIGN_IN_PATH) return true;
+  const wc = details.webContentsId && webContents.fromId(details.webContentsId);
+  return !!wc && pathOf(wc.getURL()) === SIGN_IN_PATH;
+}
+
 // 拦截页面对已知域名的绝对 URL 请求，改写到本地服务器
 function setupInterception() {
   const filter = { urls: LOCAL_DOMAINS.map((d) => `*://${d}/*`) };
   session.defaultSession.webRequest.onBeforeRequest(filter, (details, callback) => {
+    if (isSignInContext(details)) {
+      callback({});
+      return;
+    }
     const u = new URL(details.url);
     callback({ redirectURL: `http://127.0.0.1:${PORT}/${u.hostname}${u.pathname}${u.search}` });
   });
@@ -102,7 +142,8 @@ function createWindow() {
     },
   });
 
-  win.loadURL(`http://127.0.0.1:${PORT}/chat.deepseek.com/index.html`);
+  // 直接访问真实的 chat.deepseek.com，通过拦截机制自动将静态资源重定向到本地
+  win.loadURL(`https://chat.deepseek.com/sign_in`);
 }
 
 app.whenReady().then(async () => {
