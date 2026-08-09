@@ -140,12 +140,17 @@ function createWindow() {
   const win = new BrowserWindow({
     width: 1200,
     height: 800,
+    title: 'DeepSeek',
+    icon: path.join(__dirname, 'resource', 'icons', 'icon.png'),
     autoHideMenuBar: true,
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
     },
   });
+
+  // 防止页面覆盖窗口标题
+  win.on('page-title-updated', (event) => event.preventDefault());
 
   // 直接访问真实的 chat.deepseek.com，通过拦截机制自动将静态资源重定向到本地
   stripSRI(win);
