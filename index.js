@@ -6,6 +6,20 @@ const http = require('http');
 const PORT = 32719;
 const ROOT_DIR = __dirname;
 
+// 默认 profile 目录 %APPDATA%\DeepSeek 与官方桌面端同名，共用会互锁缓存文件
+// （启动报 Unable to move the cache / quota database 拒绝访问），换用独占目录
+app.setPath('userData', path.join(app.getPath('appData'), 'DeepSeek-local'));
+
+// 单实例：重复启动只聚焦已有窗口，避免两个实例抢占 profile 目录和本地端口
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    const [win] = BrowserWindow.getAllWindows();
+    if (win) win.focus();
+  });
+}
+
 // 已缓存到本地的域名（对应根目录下同名文件夹）
 const LOCAL_DOMAINS = [
   'apm.volccdn.com',
@@ -27,6 +41,10 @@ const MIME_TYPES = {
   '.woff2': 'font/woff2',
 };
 
+function getMimeType(filePath) {
+  return MIME_TYPES[path.extname(filePath).toLowerCase()] || 'application/octet-stream';
+}
+
 // 本地服务器：URL 第一段路径当作域名，其余是该域名下的路径
 // 例如 /fe-static.deepseek.com/chat/static/main.js -> 本地文件 fe-static.deepseek.com/chat/static/main.js
 // 只服务本地已存在的文件，其余请求根本不会被改写到这里
@@ -39,10 +57,18 @@ function startServer() {
       const restPath = segments.slice(1).map(decodeURIComponent);
       const localFile = hostname ? path.join(ROOT_DIR, hostname, ...restPath) : null;
 
+      // 确保响应有 CORS 头，但避免重复
+      const ensureCors = (headers) => {
+        const h = { ...headers };
+        // 处理多值数组情况
+        if (Array.isArray(h['access-control-allow-origin'])) h['access-control-allow-origin'] = '*';
+        else if (!h['access-control-allow-origin']) h['access-control-allow-origin'] = '*';
+        return h;
+      };
+
       if (localFile && fs.existsSync(localFile) && fs.statSync(localFile).isFile()) {
-        const mimeType = MIME_TYPES[path.extname(localFile).toLowerCase()] || 'application/octet-stream';
         // no-cache：本地文件随时会改，避免 Chromium 启发式缓存导致改动不生效
-        res.writeHead(200, { 'Content-Type': mimeType, 'Cache-Control': 'no-cache', 'Access-Control-Allow-Origin': '*' });
+        res.writeHead(200, ensureCors({ 'Content-Type': getMimeType(localFile), 'Cache-Control': 'no-cache' }));
         fs.createReadStream(localFile).pipe(res);
         return;
       }
@@ -60,7 +86,7 @@ function startServer() {
 // 所以用 CDP Fetch 拦截文档响应，剥掉 integrity 属性后再交给页面，本地 JS 即可生效。
 function stripSRI(win) {
   const dbg = win.webContents.debugger;
-  dbg.attach('1.3');
+  try { dbg.attach('1.3'); } catch {}
   dbg.sendCommand('Fetch.enable', {
     patterns: [{ urlPattern: '*://chat.deepseek.com/*', resourceType: 'Document', requestStage: 'Response' }],
   });
@@ -71,6 +97,10 @@ function stripSRI(win) {
       const { body, base64Encoded } = await dbg.sendCommand('Fetch.getResponseBody', { requestId });
       const html = base64Encoded ? Buffer.from(body, 'base64').toString('utf8') : body;
       const stripped = html.replace(/\sintegrity="[^"]*"/g, '');
+      if (stripped === html) {
+        dbg.sendCommand('Fetch.continueRequest', { requestId });
+        return;
+      }
       console.log('[sri] stripped integrity:', params.request.url);
       const headers = (params.responseHeaders || []).filter(
         (h) => !/^(content-length|content-encoding)$/i.test(h.name)
@@ -85,7 +115,7 @@ function stripSRI(win) {
       });
     } catch {
       // 拿不到响应体（如重定向）就放行，页面照常用线上版本
-      dbg.sendCommand('Fetch.continueRequest', { requestId });
+      try { dbg.sendCommand('Fetch.continueRequest', { requestId }); } catch {}
     }
   });
 }
