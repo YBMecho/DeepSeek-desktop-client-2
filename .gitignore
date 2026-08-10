@@ -35,6 +35,9 @@ pip-delete-this-directory.txt
 *.swp
 *.swo
 
+# 构建输出
+output/
+
 # 系统文件
 .DS_Store
 Thumbs.db
