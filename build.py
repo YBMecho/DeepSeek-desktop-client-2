@@ -29,19 +29,34 @@ def is_wsl():
 
 def get_windows_desktop_path():
     """获取 WSL 中 Windows 用户的桌面路径"""
+    # 方法1: 通过 cmd.exe 获取 USERPROFILE
     try:
         result = subprocess.run(
             ["cmd.exe", "/c", "echo", "%USERPROFILE%\\Desktop"],
             capture_output=True, text=True, check=True
         )
         win_path = result.stdout.strip()
-        # 将 Windows 路径转换为 WSL 路径: C:\Users\xxx\Desktop -> /mnt/c/Users/xxx/Desktop
         if len(win_path) >= 2 and win_path[1] == ":":
             drive = win_path[0].lower()
             unix_path = win_path[2:].replace("\\", "/")
-            return f"/mnt/{drive}{unix_path}"
+            wsl_path = f"/mnt/{drive}{unix_path}"
+            if os.path.isdir(wsl_path):
+                return wsl_path
     except (subprocess.CalledProcessError, FileNotFoundError):
         pass
+
+    # 方法2: 直接使用已知的桌面路径
+    known_path = "/mnt/c/Users/ASUS/Desktop"
+    if os.path.isdir(known_path):
+        return known_path
+
+    # 方法3: 通过 WSL 用户名推断
+    user = os.environ.get("USER") or os.environ.get("USERNAME")
+    if user:
+        candidate = f"/mnt/c/Users/{user}/Desktop"
+        if os.path.isdir(candidate):
+            return candidate
+
     return None
 
 
