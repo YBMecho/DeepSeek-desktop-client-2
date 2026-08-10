@@ -16,7 +16,7 @@
   "build": {
     "appId": "com.ybmecho.deepseek",
     "productName": "DeepSeek",
-    "icon": "resource/icons/lp25u-mafhn-001.ico",
+    "icon": "resource/icons/icon.png",
     "directories": {
       "output": "dist"
     },
