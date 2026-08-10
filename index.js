@@ -2,6 +2,7 @@ const { app, BrowserWindow, session } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const http = require('http');
+const { attachDocumentShell } = require('./resource/js/document-shell');
 
 const PORT = 32719;
 const ROOT_DIR = __dirname;
@@ -81,44 +82,7 @@ function startServer() {
   });
 }
 
-// 线上 HTML 给 main.*.js 和 default-vendors.*.js 写了 SRI（integrity）校验，
-// 本地改过的文件哈希对不上会被浏览器拦截。HTML 本身必须走真实网络（保持源站和登录 Cookie），
-// 所以用 CDP Fetch 拦截文档响应，剥掉 integrity 属性后再交给页面，本地 JS 即可生效。
-function stripSRI(win) {
-  const dbg = win.webContents.debugger;
-  try { dbg.attach('1.3'); } catch {}
-  dbg.sendCommand('Fetch.enable', {
-    patterns: [{ urlPattern: '*://chat.deepseek.com/*', resourceType: 'Document', requestStage: 'Response' }],
-  });
-  dbg.on('message', async (event, method, params) => {
-    if (method !== 'Fetch.requestPaused') return;
-    const { requestId } = params;
-    try {
-      const { body, base64Encoded } = await dbg.sendCommand('Fetch.getResponseBody', { requestId });
-      const html = base64Encoded ? Buffer.from(body, 'base64').toString('utf8') : body;
-      const stripped = html.replace(/\sintegrity="[^"]*"/g, '');
-      if (stripped === html) {
-        dbg.sendCommand('Fetch.continueRequest', { requestId });
-        return;
-      }
-      console.log('[sri] stripped integrity:', params.request.url);
-      const headers = (params.responseHeaders || []).filter(
-        (h) => !/^(content-length|content-encoding)$/i.test(h.name)
-      );
-      const buf = Buffer.from(stripped, 'utf8');
-      headers.push({ name: 'Content-Length', value: String(buf.length) });
-      dbg.sendCommand('Fetch.fulfillRequest', {
-        requestId,
-        responseCode: params.responseStatusCode || 200,
-        responseHeaders: headers,
-        body: buf.toString('base64'),
-      });
-    } catch {
-      // 拿不到响应体（如重定向）就放行，页面照常用线上版本
-      try { dbg.sendCommand('Fetch.continueRequest', { requestId }); } catch {}
-    }
-  });
-}
+
 
 // 只把本地已缓存的静态文件改写到本地服务器。
 // API 等动态请求必须保持原域名，否则会变成跨域请求、丢掉登录 Cookie。
@@ -152,9 +116,12 @@ function createWindow() {
   // 防止页面覆盖窗口标题
   win.on('page-title-updated', (event) => event.preventDefault());
 
-  // 直接访问真实的 chat.deepseek.com，通过拦截机制自动将静态资源重定向到本地
-  stripSRI(win);
-  win.loadURL(`https://chat.deepseek.com/sign_in`);
+  // 附加文档拦截逻辑：用本地 HTML 响应所有导航请求，同时保持 origin 不变
+  const localHtmlPath = path.join(__dirname, 'chat.deepseek.com', 'index.html');
+  attachDocumentShell(win, localHtmlPath);
+
+  // 访问真实的 chat.deepseek.com 根路径，通过拦截机制自动将文档和静态资源重定向到本地
+  win.loadURL('https://chat.deepseek.com/');
 }
 
 app.whenReady().then(async () => {
