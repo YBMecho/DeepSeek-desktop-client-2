@@ -45,12 +45,36 @@ def get_windows_desktop_path():
     return None
 
 
+def find_node_bin_dir():
+    """查找 Node.js 二进制目录"""
+    node_path = shutil.which("node")
+    if node_path:
+        return os.path.dirname(node_path)
+    candidates = [
+        os.path.expanduser("~/.local/node-linux/bin"),
+        "/usr/local/bin",
+        "/usr/bin",
+    ]
+    for d in candidates:
+        if os.path.isfile(os.path.join(d, "node")):
+            return d
+    return None
+
+
 def build_windows():
     """执行 Windows 版本构建"""
+    bin_dir = find_node_bin_dir()
+    if not bin_dir:
+        print("[build] 错误：未找到 node，请确认 Node.js 已安装")
+        sys.exit(1)
+    print(f"[build] Node.js 目录: {bin_dir}")
+    env = os.environ.copy()
+    env["PATH"] = bin_dir + os.pathsep + env.get("PATH", "")
     print("[build] 开始构建 Windows 版本...")
     result = subprocess.run(
         ["npm", "run", "build:win"],
-        cwd=os.path.dirname(os.path.abspath(__file__))
+        cwd=os.path.dirname(os.path.abspath(__file__)),
+        env=env,
     )
     if result.returncode != 0:
         print("[build] 构建失败！")
