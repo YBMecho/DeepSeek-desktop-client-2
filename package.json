@@ -8,9 +8,29 @@
   "main": "index.js",
   "scripts": {
     "start": "electron .",
+    "build": "electron-builder --linux",
+    "build:win": "electron-builder --win",
+    "build:mac": "electron-builder --mac",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
+  "build": {
+    "appId": "com.ybmecho.deepseek",
+    "productName": "DeepSeek",
+    "icon": "resource/icons/lp25u-mafhn-001.ico",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "index.js",
+      "resource/**/*"
+    ],
+    "linux": {
+      "target": "AppImage",
+      "category": "Utility"
+    }
+  },
   "devDependencies": {
-    "electron": "^43.3.0"
+    "electron": "^43.3.0",
+    "electron-builder": "^26.15.3"
   }
 }
