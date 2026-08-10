@@ -32,6 +32,7 @@ pip-delete-this-directory.txt
 # IDE 配置
 .vscode/
 .idea/
+.cursor/
 *.swp
 *.swo
 
